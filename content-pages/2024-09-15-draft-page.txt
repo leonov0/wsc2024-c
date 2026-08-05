@@ -1,0 +1,10 @@
+---
+title: Draft Page (Should Not List)
+tags: draft, hidden
+cover: draft-cover.jpeg
+draft: true
+summary: This page is draft=true and should be excluded from listings.
+---
+This is a draft page.
+It should not appear in folder listings.
+It can still be used to validate draft filtering behavior.

@@ -1,0 +1,8 @@
+---
+title: A Post for Future Posting (Should Not List Yet)
+tags: future, hidden
+cover: future-cover.jpeg
+summary: Future-dated page should be excluded from listings.
+---
+This page has a date in the future.
+It should not appear in the content listing until that date.

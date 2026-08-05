@@ -1,0 +1,8 @@
+---
+title: No Date Prefix (Should Not List)
+tags: invalid, hidden
+cover: hello-world-cover.jpeg
+summary: This file does not start with YYYY-MM-DD- so it should be hidden from listings.
+---
+This file is intentionally named without the required date prefix.
+It should be excluded from folder listing according to the spec.

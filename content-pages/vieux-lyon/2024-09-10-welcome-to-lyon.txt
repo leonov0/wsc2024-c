@@ -1,0 +1,10 @@
+---
+tags: lyon, vieux-lyon, plain-text
+cover: welcome-cover.jpeg
+summary: TXT page in a subfolder with an image line and paragraph lines.
+---
+Welcome to Lyon.
+This TXT file should render each text line as a paragraph.
+sample-image.jpeg
+The single-token image line above should render as an <img> and be path-rewritten to the root images folder.
+This is the last paragraph.
