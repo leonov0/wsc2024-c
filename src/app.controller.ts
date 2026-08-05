@@ -67,6 +67,15 @@ export class AppController {
     return response.send(this.addHtmlTemplate(html));
   }
 
+  @Get('tags/:tag')
+  public getTag(@Param('tag') tag: string, @Res() response: Response) {
+    const directoryItems = this.appService.getDirectoryItemsByTag(tag);
+    const html = this.renderDirectory(
+      directoryItems.toSorted((a, b) => b.name.localeCompare(a.name)),
+    );
+    return response.send(this.addHtmlTemplate(html));
+  }
+
   private renderDirectory(directoryItems: DirectoryItem[]) {
     return `<ul>${directoryItems
       .map((item) => {

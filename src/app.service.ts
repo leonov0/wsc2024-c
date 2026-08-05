@@ -88,6 +88,52 @@ export class AppService {
     });
   }
 
+  public getDirectoryItemsByTag(
+    tag: string,
+    path: string[] = [],
+  ): DirectoryItem[] {
+    const fullPath = join(this.contentPagesPath, ...path);
+
+    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isDirectory())
+      throw new Error('Not a directory');
+
+    const items = fs.readdirSync(fullPath, { withFileTypes: true });
+
+    return items
+      .flatMap((item) => {
+        if (item.isDirectory())
+          return this.getDirectoryItemsByTag(tag, [...path, item.name]);
+
+        const fullPath = join(item.parentPath, item.name);
+        const date = this.extractDate(item.name);
+
+        if (date === null || date > new Date()) return null;
+
+        const parts = fs.readFileSync(fullPath, 'utf-8').split('---\n');
+
+        if (parts.length < 3) return null;
+
+        const filename = item.name.split('.').at(0)!;
+
+        const frontMatter = this.parseFrontMatter(filename, parts.at(1));
+
+        if (frontMatter.title.length === 0)
+          frontMatter.title = this.extractTitle(filename, parts.pop());
+
+        if (frontMatter.draft || !frontMatter.tags.some((t) => tag === t))
+          return null;
+
+        return {
+          type: 'file',
+          name: frontMatter.title,
+          fullPath,
+          relativePath: `/${this.getRelativePath(path)}${item.name}`,
+          summary: frontMatter.summary,
+        } as DirectoryItem;
+      })
+      .filter((item) => item !== null && item !== undefined);
+  }
+
   public extractDate(filename: string) {
     if (filename.length < 11) {
       return null;
