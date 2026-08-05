@@ -39,7 +39,7 @@ export class AppController {
                                 <aside class="aside">
                                   <div>
                                     <span>Date: </span>
-                                    <time ${contentFile.date.getDate()}>
+                                    <time ${contentFile.date.getDate()}>${contentFile.date.toDateString()}</time>
                                   </div>
                                   <div>
                                     <span>Tags: </span>

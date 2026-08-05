@@ -101,7 +101,10 @@ export class AppService {
 
     return items
       .flatMap((item) => {
-        if (item.isDirectory())
+        if (
+          item.isDirectory() &&
+          !(path.length === 0 && item.name === 'images')
+        )
           return this.getDirectoryItemsByTag(tag, [...path, item.name]);
 
         const fullPath = join(item.parentPath, item.name);
@@ -131,7 +134,7 @@ export class AppService {
           summary: frontMatter.summary,
         } as DirectoryItem;
       })
-      .filter((item) => item !== null && item !== undefined);
+      .filter((item) => item !== null);
   }
 
   public extractDate(filename: string) {
