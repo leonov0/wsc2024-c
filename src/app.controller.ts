@@ -10,7 +10,7 @@ export class AppController {
   public getIndex(@Res() response: Response) {
     const directoryItems = this.appService.getDirectoryItems([]);
     const html = this.renderDirectory(directoryItems);
-    return response.send(html);
+    return response.send(this.addHtmlTemplate(html));
   }
 
   @Get('heritages/*path')
@@ -27,12 +27,44 @@ export class AppController {
         throw new NotFoundException();
       }
 
-      return response.send(contentFile.html);
+      return response.send(
+        this.addHtmlTemplate(`<div class="article-header">
+                                <img src="${contentFile.frontMatter.cover}" alt="${contentFile.frontMatter.title}">
+                                <h1 class="article-header__title">${contentFile.frontMatter.title}</h1>
+                              </div>
+                              <div class="article-layout">
+                                <main class="article">
+                                  ${contentFile.html}
+                                </main>
+                                <aside class="aside">
+                                  <div>
+                                    <span>Date: </span>
+                                    <time ${contentFile.date.getDate()}>
+                                  </div>
+                                  <div>
+                                    <span>Tags: </span>
+                                    <ul class="aside__tag-list">
+                                      ${contentFile.frontMatter.tags.map((tag) => `<a href="/02_module_c/tags/${tag}">${tag}</a>`).join(' ')}
+                                    </ul>
+                                  </div>
+                                  ${
+                                    contentFile.frontMatter.draft
+                                      ? `<div>
+                                          <span>Draft: </span>
+                                          <span>true</span>
+                                        </div>
+                                        `
+                                      : ''
+                                  }
+                                </aside>
+                              </div>
+        `),
+      );
     }
 
     const directoryItems = this.appService.getDirectoryItems(path);
     const html = this.renderDirectory(directoryItems);
-    return response.send(html);
+    return response.send(this.addHtmlTemplate(html));
   }
 
   private renderDirectory(directoryItems: DirectoryItem[]) {
@@ -53,5 +85,75 @@ export class AppController {
         `;
       })
       .join('')}</ul>`;
+  }
+
+  private addHtmlTemplate(body: string) {
+    return `<!DOCTYPE html>
+            <html lang="en">
+            <head>
+              <meta charset="UTF-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1.0">
+              <title>Document</title>
+              <style>
+                * {
+                  margin: 0;
+                  padding: 0;
+                }
+
+                body {
+                  min-height: 100dvh;
+                  background-color: lightgrey;
+                }
+
+                img {
+                  width: 100%
+                }
+
+                .article-header {
+                  position: relative;
+                  margin-bottom: 4rem;
+                }
+
+                .article-header__title {
+                  position: absolute;
+                  bottom: -2rem;
+                  background-color: black;
+                  color: white;
+                  padding: 1rem;
+                  left: 25%;
+                  right: 25%;
+                }
+
+                .aside {
+                  height: fit-content;
+                  padding: 1rem;
+                  background-color: white;
+                  position: sticky;
+                  top: 4rem;
+                }
+
+                .aside__tag-list {
+                  display: inline;
+                }
+
+                .article-layout {
+                  position: relative;
+                  max-width: 80%;
+                  margin-inline: auto;
+                  display: grid;
+                  grid-template-columns: 1fr 200px;
+                }
+
+                .article {
+                  padding: 1rem;
+                  background-color: white;
+                }
+              </style>
+            </head>
+            <body>
+              ${body}
+            </body>
+            </html>
+    `;
   }
 }
