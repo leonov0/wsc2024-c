@@ -1,4 +1,11 @@
-import { Controller, Get, NotFoundException, Param, Res } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Query,
+  Res,
+} from '@nestjs/common';
 import { AppService, type DirectoryItem } from './app.service';
 import type { Response } from 'express';
 
@@ -76,24 +83,42 @@ export class AppController {
     return response.send(this.addHtmlTemplate(html));
   }
 
-  private renderDirectory(directoryItems: DirectoryItem[]) {
-    return `<ul>${directoryItems
-      .map((item) => {
-        return `
-          <li>
-            <a href="${item.relativePath}">
-              ${
-                item.type === 'directory'
-                  ? `./${item.name}`
-                  : `<article>
-                      <h2>${item.name}</h2>
-                      ${item.summary ? `<p>${item.summary}</p>` : ''}
-                    </article>`
-              }</a>
-          </li>
-        `;
-      })
-      .join('')}</ul>`;
+  @Get('search')
+  public search(@Query('q') query: string, @Res() response: Response) {
+    if (!query) {
+      return response.redirect('/02_module_c');
+    }
+    const contentItems = this.appService.getDirectoryItemsByQuery(
+      query.split('/'),
+    );
+    const html = this.addHtmlTemplate(
+      this.renderDirectory(contentItems, query),
+    );
+    response.send(html);
+  }
+
+  private renderDirectory(directoryItems: DirectoryItem[], query?: string) {
+    return `<form action="/02_module_c/search" method="get">
+              <input type="search" name="q" placeholder="Search..." value="${query || ''}">
+              <button type="submit">Search</button>
+            </form>
+            <ul>${directoryItems
+              .map((item) => {
+                return `
+                  <li>
+                    <a href="${item.relativePath}">
+                      ${
+                        item.type === 'directory'
+                          ? `./${item.name}`
+                          : `<article>
+                              <h2>${item.name}</h2>
+                              ${item.summary ? `<p>${item.summary}</p>` : ''}
+                            </article>`
+                      }</a>
+                  </li>
+                `;
+              })
+              .join('')}</ul>`;
   }
 
   private addHtmlTemplate(body: string) {

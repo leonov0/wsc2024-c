@@ -197,6 +197,67 @@ export class AppService {
     } satisfies ContentFile;
   }
 
+  public getDirectoryItemsByQuery(
+    query: string[],
+    path: string[] = [],
+  ): DirectoryItem[] {
+    const normalizedQuery = query.map((q) => q.trim().toLocaleLowerCase());
+
+    const fullPath = join(this.contentPagesPath, ...path);
+
+    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isDirectory())
+      throw new Error('Not a directory');
+
+    const items = fs.readdirSync(fullPath, { withFileTypes: true });
+
+    return items
+      .flatMap((item) => {
+        if (
+          item.isDirectory() &&
+          !(path.length === 0 && item.name === 'images')
+        )
+          return this.getDirectoryItemsByQuery(query, [...path, item.name]);
+
+        const fullPath = join(item.parentPath, item.name);
+        const date = this.extractDate(item.name);
+
+        if (date === null || date > new Date()) return null;
+
+        const parts = fs.readFileSync(fullPath, 'utf-8').split('---\n');
+
+        const filename = item.name.split('.').at(0) || item.name;
+
+        const frontMatter = this.parseFrontMatter(
+          filename,
+          parts.length > 2 ? parts[1] : undefined,
+        );
+
+        if (frontMatter.title.length === 0)
+          frontMatter.title = this.extractTitle(filename, parts.pop());
+
+        if (frontMatter.draft) return null;
+
+        const content = parts.length > 2 ? parts.at(2)! : parts.at(0)!;
+
+        const match = normalizedQuery.some(
+          (q) =>
+            frontMatter.title.toLocaleLowerCase().includes(q) ||
+            content.toLocaleLowerCase().includes(q),
+        );
+
+        if (!match) return null;
+
+        return {
+          type: 'file',
+          name: frontMatter.title,
+          fullPath,
+          relativePath: `/${this.getRelativePath(path)}${item.name}`,
+          summary: frontMatter.summary,
+        } as DirectoryItem;
+      })
+      .filter((item) => item !== null);
+  }
+
   private parseFrontMatter(filename: string, frontMatterString?: string) {
     const frontMatter: FrontMatter = {
       title: '',
