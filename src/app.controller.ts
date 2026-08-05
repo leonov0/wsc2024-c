@@ -36,7 +36,7 @@ export class AppController {
 
       return response.send(
         this.addHtmlTemplate(`<div class="article-header">
-                                <img src="${contentFile.frontMatter.cover}" alt="${contentFile.frontMatter.title}">
+                                <img src="${contentFile.frontMatter.cover}" alt="${contentFile.frontMatter.title}" class="article-header__image">
                                 <h1 class="article-header__title">${contentFile.frontMatter.title}</h1>
                               </div>
                               <div class="article-layout">
@@ -190,10 +190,69 @@ export class AppController {
                   line-height: 1;
                   padding: 0.05em 0.12em 0 0;
                 }
+
+                .lightbox {
+                  position: fixed;
+                  top: 0;
+                  left: 0;
+                  width: 100%;
+                  height: 100%;
+                  background: rgba(0, 0, 0, 0.8);
+                  display: none;
+                  justify-content: center;
+                  align-items: center;
+                  z-index: 1000;
+                }
+
+                .lightbox img {
+                  max-width: 90%;
+                  max-height: 90%;
+                  object-fit: contain;
+                }
               </style>
             </head>
             <body>
               ${body}
+              <script>
+                document.addEventListener('DOMContentLoaded', () => {
+                  const coverImg = document.querySelector('.article-header__image');
+                  if (coverImg) {
+                    document.addEventListener('mousemove', (e) => {
+                      const rect = coverImg.getBoundingClientRect();
+                      const x = e.clientX - rect.left;
+                      const y = e.clientY - rect.top;
+                      const gradient = \`radial-gradient(circle at \${x}px \${y}px, black, rgba(255,255,255,0) 300px)\`;
+                      coverImg.style.webkitMaskImage = gradient;
+                      coverImg.style.maskImage = gradient;
+                    });
+                  }
+
+                  const lightbox = document.createElement('div');
+                  lightbox.className = 'lightbox';
+                  document.body.appendChild(lightbox);
+                  
+                  const closeLightbox = () => {
+                    lightbox.style.display = 'none';
+                    window.removeEventListener('scroll', closeLightbox);
+                  };
+                  
+                  lightbox.addEventListener('click', closeLightbox);
+
+                  const articleImages = document.querySelectorAll('.article img');
+                  articleImages.forEach(img => {
+                    img.addEventListener('click', (e) => {
+                      e.stopPropagation();
+                      const clone = document.createElement('img');
+                      clone.src = img.src;
+                      clone.alt = img.alt;
+                      lightbox.appendChild(clone);
+                      lightbox.style.display = 'flex';
+                      
+                      window.addEventListener('scroll', closeLightbox);
+                    });
+                  });
+                });
+              </script>
             </body>
             </html>
     `;
