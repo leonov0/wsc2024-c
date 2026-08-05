@@ -156,6 +156,7 @@ export class AppController {
                   padding: 1rem;
                   left: 25%;
                   right: 25%;
+                  font-variant-ligatures: common-ligatures;
                 }
 
                 .aside {
@@ -181,6 +182,13 @@ export class AppController {
                 .article {
                   padding: 1rem;
                   background-color: white;
+                }
+
+                .article p:first-of-type::first-letter {
+                  float: left;
+                  font-size: 3rem;
+                  line-height: 1;
+                  padding: 0.05em 0.12em 0 0;
                 }
               </style>
             </head>
