@@ -25,15 +25,9 @@ export class AppController {
     @Param('path') path: string[],
     @Res() response: Response,
   ) {
-    const lastSegment = path.at(-1);
+    const contentFile = this.appService.getContentFile(path);
 
-    if (lastSegment && this.appService.extractDate(lastSegment)) {
-      const contentFile = this.appService.getContentFile(path);
-
-      if (contentFile === null) {
-        throw new NotFoundException();
-      }
-
+    if (contentFile !== null) {
       return response.send(
         this.addHtmlTemplate(`<div class="article-header">
                                 <img src="${contentFile.frontMatter.cover}" alt="${contentFile.frontMatter.title}" class="article-header__image">
@@ -46,12 +40,12 @@ export class AppController {
                                 <aside class="aside">
                                   <div>
                                     <span>Date: </span>
-                                    <time ${contentFile.date.getDate()}>${contentFile.date.toDateString()}</time>
+                                    <time datetime="${this.formatDate(contentFile.date)}">${this.formatDate(contentFile.date)}</time>
                                   </div>
                                   <div>
                                     <span>Tags: </span>
                                     <ul class="aside__tag-list">
-                                      ${contentFile.frontMatter.tags.map((tag) => `<a href="/02_module_c/tags/${tag}">${tag}</a>`).join(' ')}
+                                      ${contentFile.frontMatter.tags.map((tag) => `<a href="/02_module_c/tags/${encodeURIComponent(tag)}">${tag}</a>`).join(' ')}
                                     </ul>
                                   </div>
                                   ${
@@ -69,6 +63,10 @@ export class AppController {
       );
     }
 
+    if (!this.appService.isDirectory(path)) {
+      throw new NotFoundException();
+    }
+
     const directoryItems = this.appService.getDirectoryItems(path);
     const html = this.renderDirectory(directoryItems);
     return response.send(this.addHtmlTemplate(html));
@@ -77,10 +75,14 @@ export class AppController {
   @Get('tags/:tag')
   public getTag(@Param('tag') tag: string, @Res() response: Response) {
     const directoryItems = this.appService.getDirectoryItemsByTag(tag);
-    const html = this.renderDirectory(
-      directoryItems.toSorted((a, b) => b.name.localeCompare(a.name)),
-    );
+    const html = this.renderDirectory(directoryItems);
     return response.send(this.addHtmlTemplate(html));
+  }
+
+  private formatDate(date: Date) {
+    const month = `${date.getMonth() + 1}`.padStart(2, '0');
+    const day = `${date.getDate()}`.padStart(2, '0');
+    return `${date.getFullYear()}-${month}-${day}`;
   }
 
   @Get('search')

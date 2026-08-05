@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { join } from 'path';
+import { basename, join, resolve, sep } from 'path';
 import * as fs from 'fs';
 
 export type ContentFile = {
@@ -11,6 +11,7 @@ export type ContentFile = {
 export type DirectoryItem = {
   type: 'directory' | 'file';
   name: string;
+  fileName: string;
   fullPath: string;
   relativePath: string;
   summary?: string;
@@ -24,238 +25,210 @@ export interface FrontMatter {
   draft: boolean;
 }
 
+type ParsedFile = {
+  slug: string;
+  date: Date | null;
+  frontMatter: FrontMatter;
+  content: string;
+  isHtml: boolean;
+};
+
+const FRONT_MATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n?---\r?\n?([\s\S]*)$/;
+const DATE_PREFIX_PATTERN = /^(\d{4})-(\d{2})-(\d{2})-/;
+const CONTENT_EXTENSION_PATTERN = /\.(html|txt)$/i;
+
 @Injectable()
 export class AppService {
   private contentPagesPath = join(process.cwd(), 'content-pages');
 
   public getDirectoryItems(path: string[]) {
+    const directoryPath = this.resolveDirectory(path);
+
+    if (directoryPath === null) return [];
+
     const directoryItems: DirectoryItem[] = [];
 
-    const fullPath = join(this.contentPagesPath, ...path);
+    for (const entry of fs.readdirSync(directoryPath, {
+      withFileTypes: true,
+    })) {
+      const fullPath = join(directoryPath, entry.name);
 
-    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isDirectory())
-      return directoryItems;
+      if (entry.isDirectory()) {
+        if (path.length === 0 && entry.name === 'images') continue;
 
-    const items = fs.readdirSync(fullPath, { withFileTypes: true });
-
-    items.forEach((item) => {
-      const fullPath = join(item.parentPath, item.name);
-      const relativePath = `/${this.getRelativePath(path)}${item.name}`;
-
-      if (
-        item.isDirectory() &&
-        !(path.length === 0 && item.name === 'images')
-      ) {
         directoryItems.push({
-          name: item.name,
           type: 'directory',
+          name: entry.name,
+          fileName: entry.name,
           fullPath,
-          relativePath,
+          relativePath: this.getHeritageUrl(path, entry.name),
         });
+
+        continue;
       }
 
-      const date = this.extractDate(item.name);
+      if (!CONTENT_EXTENSION_PATTERN.test(entry.name)) continue;
 
-      if (date === null || date > new Date()) return;
+      const parsed = this.parseFile(fullPath, entry.name);
 
-      const parts = fs.readFileSync(fullPath, 'utf-8').split('---\n');
+      if (!this.isListable(parsed)) continue;
 
-      const filename = item.name.split('.').at(0) || item.name;
-
-      const frontMatter = this.parseFrontMatter(
-        filename,
-        parts.length > 2 ? parts[1] : undefined,
-      );
-
-      if (frontMatter.title.length === 0)
-        frontMatter.title = this.extractTitle(filename, parts.pop());
-
-      if (frontMatter.draft) return;
-
-      directoryItems.push({
-        name: frontMatter.title,
-        type: 'file',
-        fullPath,
-        relativePath,
-        summary: frontMatter.summary,
-      });
-    });
+      directoryItems.push(this.toDirectoryItem(parsed, path, entry.name));
+    }
 
     return directoryItems.sort((a, b) => {
-      if (a.type !== b.type) return a.type === 'file' ? 1 : -1;
-      if (a.type === 'file') return b.name.localeCompare(a.name);
-      return a.name.localeCompare(b.name);
+      if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+      if (a.type === 'directory') return a.fileName.localeCompare(b.fileName);
+      return b.fileName.localeCompare(a.fileName);
     });
   }
 
-  public getDirectoryItemsByTag(
-    tag: string,
-    path: string[] = [],
-  ): DirectoryItem[] {
-    const fullPath = join(this.contentPagesPath, ...path);
+  public getDirectoryItemsByTag(tag: string): DirectoryItem[] {
+    const normalizedTag = tag.trim().toLocaleLowerCase();
 
-    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isDirectory())
-      throw new Error('Not a directory');
-
-    const items = fs.readdirSync(fullPath, { withFileTypes: true });
-
-    return items
-      .flatMap((item) => {
-        if (
-          item.isDirectory() &&
-          !(path.length === 0 && item.name === 'images')
-        )
-          return this.getDirectoryItemsByTag(tag, [...path, item.name]);
-
-        const fullPath = join(item.parentPath, item.name);
-        const date = this.extractDate(item.name);
-
-        if (date === null || date > new Date()) return null;
-
-        const parts = fs.readFileSync(fullPath, 'utf-8').split('---\n');
-
-        if (parts.length < 3) return null;
-
-        const filename = item.name.split('.').at(0)!;
-
-        const frontMatter = this.parseFrontMatter(filename, parts.at(1));
-
-        if (frontMatter.title.length === 0)
-          frontMatter.title = this.extractTitle(filename, parts.pop());
-
-        if (frontMatter.draft || !frontMatter.tags.some((t) => tag === t))
-          return null;
-
-        return {
-          type: 'file',
-          name: frontMatter.title,
-          fullPath,
-          relativePath: `/${this.getRelativePath(path)}${item.name}`,
-          summary: frontMatter.summary,
-        } as DirectoryItem;
-      })
-      .filter((item) => item !== null);
+    return this.collectPages()
+      .filter(({ parsed }) =>
+        parsed.frontMatter.tags.some(
+          (pageTag) => pageTag.toLocaleLowerCase() === normalizedTag,
+        ),
+      )
+      .map(({ item }) => item);
   }
 
-  public extractDate(filename: string) {
-    if (filename.length < 11) {
-      return null;
-    }
+  public getDirectoryItemsByQuery(query: string[]): DirectoryItem[] {
+    const keywords = query
+      .map((keyword) => keyword.trim().toLocaleLowerCase())
+      .filter((keyword) => keyword.length > 0);
 
-    const year = Number(filename.slice(0, 4));
-    const month = Number(filename.slice(5, 7));
-    const day = Number(filename.slice(8, 10));
+    if (keywords.length === 0) return [];
 
-    if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day)) {
-      return null;
-    }
-
-    return new Date(year, month, day);
+    return this.collectPages()
+      .filter(({ parsed }) =>
+        keywords.some(
+          (keyword) =>
+            parsed.frontMatter.title.toLocaleLowerCase().includes(keyword) ||
+            parsed.content.toLocaleLowerCase().includes(keyword),
+        ),
+      )
+      .map(({ item }) => item);
   }
 
   public getContentFile(path: string[]) {
-    const fullPath = join(this.contentPagesPath, ...path);
+    const fullPath = this.resolveFile(path);
 
-    const name = path.pop();
+    if (fullPath === null) return null;
+
+    const parsed = this.parseFile(fullPath, basename(fullPath));
+
+    if (parsed.date === null) return null;
+
+    return {
+      frontMatter: parsed.frontMatter,
+      html: this.parseContent(parsed.content, parsed.isHtml),
+      date: parsed.date,
+    } satisfies ContentFile;
+  }
+
+  public isDirectory(path: string[]) {
+    return this.resolveDirectory(path) !== null;
+  }
+
+  public extractDate(filename: string) {
+    const match = DATE_PREFIX_PATTERN.exec(filename);
+
+    if (match === null) return null;
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+
+    const date = new Date(year, month - 1, day);
 
     if (
-      !name ||
-      !fs.existsSync(fullPath) ||
-      fs.statSync(fullPath).isDirectory()
+      date.getFullYear() !== year ||
+      date.getMonth() !== month - 1 ||
+      date.getDate() !== day
     ) {
       return null;
     }
 
-    const filename = name.split('.').at(0) || name;
+    return date;
+  }
 
-    const date = this.extractDate(filename);
+  private collectPages(
+    path: string[] = [],
+  ): { item: DirectoryItem; parsed: ParsedFile }[] {
+    const directoryPath = this.resolveDirectory(path);
 
-    if (date === null) {
-      return null;
-    }
+    if (directoryPath === null) return [];
 
-    const parts = fs.readFileSync(fullPath, 'utf-8').split('---\n');
+    const pages = fs
+      .readdirSync(directoryPath, { withFileTypes: true })
+      .flatMap((entry) => {
+        const fullPath = join(directoryPath, entry.name);
 
-    const html = this.parseContent(
-      parts.length > 2 ? parts[2] : parts[0],
-      name.endsWith('.html'),
+        if (entry.isDirectory()) {
+          if (path.length === 0 && entry.name === 'images') return [];
+          return this.collectPages([...path, entry.name]);
+        }
+
+        if (!CONTENT_EXTENSION_PATTERN.test(entry.name)) return [];
+
+        const parsed = this.parseFile(fullPath, entry.name);
+
+        if (!this.isListable(parsed)) return [];
+
+        return [
+          { item: this.toDirectoryItem(parsed, path, entry.name), parsed },
+        ];
+      });
+
+    return pages.sort((a, b) => b.item.fileName.localeCompare(a.item.fileName));
+  }
+
+  private isListable(parsed: ParsedFile) {
+    return (
+      parsed.date !== null &&
+      parsed.date <= new Date() &&
+      !parsed.frontMatter.draft
     );
+  }
 
-    const frontMatter = this.parseFrontMatter(
-      filename,
-      parts.length > 2 ? parts[1] : undefined,
-    );
+  private toDirectoryItem(
+    parsed: ParsedFile,
+    path: string[],
+    fileName: string,
+  ): DirectoryItem {
+    return {
+      type: 'file',
+      name: parsed.frontMatter.title,
+      fileName,
+      fullPath: join(this.contentPagesPath, ...path, fileName),
+      relativePath: this.getHeritageUrl(path, parsed.slug),
+      summary: parsed.frontMatter.summary,
+    };
+  }
 
-    if (!frontMatter.title) {
-      frontMatter.title = this.extractTitle(filename, html);
+  private parseFile(fullPath: string, fileName: string): ParsedFile {
+    const slug = fileName.replace(CONTENT_EXTENSION_PATTERN, '');
+    const text = fs.readFileSync(fullPath, 'utf-8');
+
+    const match = FRONT_MATTER_PATTERN.exec(text);
+    const content = match ? match[2] : text;
+
+    const frontMatter = this.parseFrontMatter(slug, match?.[1]);
+
+    if (frontMatter.title.length === 0) {
+      frontMatter.title = this.extractTitle(slug, content);
     }
 
     return {
+      slug,
+      date: this.extractDate(fileName),
       frontMatter,
-      html,
-      date,
-    } satisfies ContentFile;
-  }
-
-  public getDirectoryItemsByQuery(
-    query: string[],
-    path: string[] = [],
-  ): DirectoryItem[] {
-    const normalizedQuery = query.map((q) => q.trim().toLocaleLowerCase());
-
-    const fullPath = join(this.contentPagesPath, ...path);
-
-    if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isDirectory())
-      throw new Error('Not a directory');
-
-    const items = fs.readdirSync(fullPath, { withFileTypes: true });
-
-    return items
-      .flatMap((item) => {
-        if (
-          item.isDirectory() &&
-          !(path.length === 0 && item.name === 'images')
-        )
-          return this.getDirectoryItemsByQuery(query, [...path, item.name]);
-
-        const fullPath = join(item.parentPath, item.name);
-        const date = this.extractDate(item.name);
-
-        if (date === null || date > new Date()) return null;
-
-        const parts = fs.readFileSync(fullPath, 'utf-8').split('---\n');
-
-        const filename = item.name.split('.').at(0) || item.name;
-
-        const frontMatter = this.parseFrontMatter(
-          filename,
-          parts.length > 2 ? parts[1] : undefined,
-        );
-
-        if (frontMatter.title.length === 0)
-          frontMatter.title = this.extractTitle(filename, parts.pop());
-
-        if (frontMatter.draft) return null;
-
-        const content = parts.length > 2 ? parts.at(2)! : parts.at(0)!;
-
-        const match = normalizedQuery.some(
-          (q) =>
-            frontMatter.title.toLocaleLowerCase().includes(q) ||
-            content.toLocaleLowerCase().includes(q),
-        );
-
-        if (!match) return null;
-
-        return {
-          type: 'file',
-          name: frontMatter.title,
-          fullPath,
-          relativePath: `/${this.getRelativePath(path)}${item.name}`,
-          summary: frontMatter.summary,
-        } as DirectoryItem;
-      })
-      .filter((item) => item !== null);
+      content,
+      isHtml: /\.html$/i.test(fileName),
+    };
   }
 
   private parseFrontMatter(filename: string, frontMatterString?: string) {
@@ -267,20 +240,28 @@ export class AppService {
     };
 
     frontMatterString?.split('\n').forEach((line) => {
-      const [key, ...valueParts] = line.trim().split(': ');
+      const separatorIndex = line.indexOf(':');
 
-      if (key && valueParts.length > 0) {
-        const value = valueParts.join(': ').trim();
+      if (separatorIndex === -1) return;
 
-        if (key === 'tags') {
-          frontMatter.tags = value.split(', ').map((tag) => tag.trim());
-        } else if (key === 'draft') {
-          frontMatter.draft = value === 'true';
-        } else if (key === 'cover') {
-          frontMatter.cover = `/images/${value}`;
-        } else {
-          frontMatter[key] = value;
-        }
+      const key = line.slice(0, separatorIndex).trim();
+      const value = line.slice(separatorIndex + 1).trim();
+
+      if (key.length === 0 || value.length === 0) return;
+
+      if (key === 'tags') {
+        frontMatter.tags = value
+          .split(',')
+          .map((tag) => tag.trim())
+          .filter((tag) => tag.length > 0);
+      } else if (key === 'draft') {
+        frontMatter.draft = value === 'true';
+      } else if (key === 'cover') {
+        frontMatter.cover = `/images/${value}`;
+      } else if (key === 'title') {
+        frontMatter.title = value;
+      } else if (key === 'summary') {
+        frontMatter.summary = value;
       }
     });
 
@@ -309,8 +290,51 @@ export class AppService {
     return content.slice(h1TagEnd + 1, h1Close);
   }
 
-  private getRelativePath(path: string[]) {
-    return ['02_module_c', 'heritages', ...path].join('/').concat('/');
+  private getHeritageUrl(path: string[], slug: string) {
+    return `/${['02_module_c', 'heritages', ...path, slug]
+      .map((segment) => encodeURIComponent(segment))
+      .join('/')}`;
+  }
+
+  private resolveWithinContentPages(path: string[]) {
+    const root = resolve(this.contentPagesPath);
+    const target = resolve(root, ...path);
+
+    if (target !== root && !target.startsWith(root + sep)) return null;
+
+    return target;
+  }
+
+  private resolveDirectory(path: string[]) {
+    const target = this.resolveWithinContentPages(path);
+
+    if (
+      target === null ||
+      !fs.existsSync(target) ||
+      !fs.statSync(target).isDirectory()
+    ) {
+      return null;
+    }
+
+    return target;
+  }
+
+  private resolveFile(path: string[]) {
+    const target = this.resolveWithinContentPages(path);
+
+    if (target === null) return null;
+
+    for (const candidate of [`${target}.html`, `${target}.txt`, target]) {
+      if (
+        CONTENT_EXTENSION_PATTERN.test(candidate) &&
+        fs.existsSync(candidate) &&
+        fs.statSync(candidate).isFile()
+      ) {
+        return candidate;
+      }
+    }
+
+    return null;
   }
 
   private parseContent(content: string, isHtml: boolean) {
